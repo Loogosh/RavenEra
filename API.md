@@ -22,9 +22,10 @@ documented exceptions: they read the extra arguments directly.
 
 `RavenEraProxy` is also registered, but it is **not** a command dispatcher: it takes
 positional arguments, not a command name and payload. Its documented use in 1.3 is the
-optional native binding helper `RavenEraProxy(key, action, "bind")`, for example
-`RavenEraProxy("F9", "INTERACTTARGET", "bind")`. It is not one of the 64 `RavenEraGate`
-commands.
+optional native binding helper `RavenEraProxy(key, action, "bind")`. The current
+`InteractIn` flow binds Ctrl+Shift+F6, for example
+`RavenEraProxy("CTRL-SHIFT-F6", "INTERACTTARGET", "bind")`. It is not one of the 64
+`RavenEraGate` commands.
 
 ## The payload
 
@@ -38,8 +39,8 @@ The separator depends on the command:
 | `,` | `UnitDist`, `UnitBehindN`, `LosUnits` (two units) | `RavenEraGate("UnitDist", "player,target")` |
 | `;` | `TargetByName`, `AssistByName` (name and radius) | `RavenEraGate("TargetByName", "Starving Snickerfang;80")` |
 
-Commands ending in `N` return numbers; many of the older commands without `N` return a
-formatted string. Prefer numeric commands for calculations.
+Many commands ending in `N` return numbers; some return mixed values or strings (see the
+tables). Prefer numeric commands for calculations.
 
 > **Threading note.** Call the gate from the client's Lua thread (addon code). Calling it
 > from another thread is unsupported.
@@ -50,14 +51,15 @@ formatted string. Prefer numeric commands for calculations.
 |---|---|---|
 | `<low>` | Low part of a GUID: the trailing hexadecimal part of `UnitGUID`. Case-insensitive. | `"277b29"` |
 | `<guid>` | Full GUID text (`Player-…`, `Creature-…`, `Pet-…`) **or** a short low. | `"Creature-0-1-0-0-6466-0000003025"` |
-| `<token>` | A stock unit token: `player`, `target`, `focus`, `mouseover`, `pet`, `targettarget`, `party1`…`party4`, `raid1`…`raid40`, `boss1`…`boss8`, `nameplate1`…`nameplate40`. | `"target"` |
+| `<token>` | A stock unit token. Examples: `player`, `target`, `focus`, `mouseover`, `pet`, `targettarget`, `party1`…`party4`, `pet1`…`pet4`, `raid1`…`raid40`, `raidpet1`…`raidpet40`, `boss1`…`boss8`, `nameplate1`…`nameplate40`, `arena1`…`arena5`. | `"target"` |
 | `<radius>` | Decimal radius in yards. | `"40"` |
 | `<path>` | Relative to the game folder: `Logs\…` (any depth) or a root-level `.log/.txt/.csv` file. | `"Logs\\out.txt"` |
 
-`UnitGuidN(token)` returns both `low` and `high` halves. Commands that accept `<guid>` or a
-unit token use a collision-aware resolver: a bare low that matches two different live
-objects is rejected instead of picking one at random. In particular, the target/focus
-setters, `UnitNameN`, `UnitGuidN` and the unit readers listed below accept tokens.
+`UnitGuidN(token)` returns both `low` and `high` halves. The target/focus setters
+`TargetByGuid`, `TargetByGuidLow`, `FocusByGuid`, `SetTargetCore`, `SetTargetToken` and
+`UnitNameN` use the collision-aware resolver: a bare low that matches two different live
+objects is rejected instead of picking one at random. Other low-based readers are not
+collision-safe; prefer a unit token or the full GUID when uniqueness matters.
 
 Example GUID handling:
 
@@ -97,7 +99,7 @@ local name = RavenEraGate("UnitNameN", full)       -- works with full GUID or to
 | `ObjNearbyN` | x \x01 y \x01 z \x01 radius | n and "guid:x:y:z;…" (up to 8 nearest objects) | Finds nearby objects around an arbitrary point. | Rare spell-object discovery in the RavenW2S events path; most addons do not need it. |
 | `UnitPos` | low or unit token | "r=1 x y z o" or zeroed string | Position and facing as a string. | Simple coordinate display and logs; for numeric geometry use UnitPosN. |
 | `UnitPosN` | low or unit token | ok, x, y, z, o | Numeric position and facing. | Distances, line-of-sight preparation, directional arrows and overlay geometry. |
-| `UnitDist` | a,b (each low or token) | dist, rawdist, 1; or -1, ra, rb | 3D distance with both units' combat reach subtracted. | Range checks that respect model size; tells whether a melee attack or spell is in reach of a target. |
+| `UnitDist` | a,b or a;b (each low or token) | dist, rawdist, 1; or -1, ra, rb | 3D distance with both units' combat reach subtracted. | Range checks that respect model size; tells whether a melee attack or spell is in reach of a target. |
 | `UnitBehindN` | a,b (each low or token) | ok, behind, angle | Whether a is behind b, with the angle in degrees. | Positional ability hints (backstab) and auto-facing checks. |
 | `UnitSnapN` | unit token | 16 values: ok, "guid", guidLow, objX,objY,objZ, liveX,liveY,liveZ, facing, six extra numbers | Extended position snapshot: static object position, live-model position, facing and extra candidates. | Centres target-based ground zones on moving models in the optional RavenW2S events path; for an ordinary position use UnitPosN. |
 | `LosUnits` | a,b (each low or token) | "insight=… hit=… d=… dist=…" or err=… | Line-of-sight test between two units. | Check whether a target is in clear line for a pull, shot or spell without wasting resources; insight=1 means the ray is clear. |
@@ -106,7 +108,7 @@ local name = RavenEraGate("UnitNameN", full)       -- works with full GUID or to
 
 | Command | Input | Returns | Description | In-game use |
 |---|---|---|---|---|
-| `ReactionN` | low or unit token | reaction 1…8, or no value | Reaction of the unit to the player: 1 hated, 2 hostile, 3 unfriendly, 4 neutral, 5 friendly, 6+ honoured. | Colour and filter friendlies, neutrals and enemies; sort target lists by threat/reaction. |
+| `ReactionN` | low or unit token | reaction 1…8, or no value | Reaction of the unit to the player: 1 hated, 2 hostile, 3 unfriendly, 4 neutral, 5 friendly, 6+ honoured. | Colour and filter friendlies, neutrals and enemies; sort target lists by reaction. |
 | `IsHostile` | low or unit token | true or false | Reaction <= 3 counts as hostile; the attackable flag is only a fallback. | Decide whether a unit is an enemy for filters, targeting helpers and warning effects. |
 | `HostileFastN` | low or unit token | true or false | Fast hostility check from the shared object list. | Bulk classification of many units or AoE-zone casters; for one important check use IsHostile. |
 | `UnitHPN` | low or unit token | ok, hp, maxhp, level | Health and level as numbers. | Health bars, danger warnings, execute checks and target comparisons. |
@@ -114,7 +116,7 @@ local name = RavenEraGate("UnitNameN", full)       -- works with full GUID or to
 | `UnitStats` | low or unit token | r=1 hp=… max=… pow=… maxpow=… level=… armor=… | Full stat summary as text. | Logs, tooltips and diagnostics; use UnitStatsN for arithmetic. |
 | `UnitStatsN` | low or unit token | ok, hp, maxhp, power, maxpower, level, armor | Numeric stat block including armor. | Custom unit frames and comparisons of targets; feeds damage or survivability calculations. |
 | `UnitReachN` | low or unit token | ok, reach, radius | Combat reach and hit radius. | Exact melee-range checks for large or small models and for UnitDist-based helpers. |
-| `UnitResistN` | low or unit token | ok, armor, holy, fire, nature, frost, shadow, arcane | Armor and seven magic-school resistances. | Choose the most effective damage school and show defensive stats of a target. |
+| `UnitResistN` | low or unit token | ok, armor, holy, fire, nature, frost, shadow, arcane | Armor and six magic-school resistances (eight values including ok). | Choose the most effective damage school and show defensive stats of a target. |
 | `UnitOwner` | low or unit token | "ok=1 lo=… hi=…" | Owner GUID of a pet or totem; lo=0 when there is no owner. | Tell your own pet or totem from someone else's, and target/assist the owner instead of the minion. |
 | `UnitTarget` | low or unit token | Low GUID of that unit's current target, or nothing | Reads what the selected unit is targeting. | See who a tank or your pet is attacking; build assist logic without switching the player's target first. |
 | `UnitTypeN` | low or unit token | typeId, typeName | Creature type id and English name (Beast, Demon, Undead, …; Unknown outside 1..11). | Filter targets by creature type and suggest spells that work on that type. |
@@ -124,7 +126,7 @@ local name = RavenEraGate("UnitNameN", full)       -- works with full GUID or to
 | `UnitIsTapped` | low or unit token | true/false; nil when not found | Whether the unit or corpse is already tapped (claimed as loot) by anyone. | Avoid fighting or walking to a mob/corpse already claimed by another player. |
 | `UnitIsTappedByPlayer` | low or unit token | true/false; nil when not found | Whether the tap belongs to the player. | Separate your own loot from another player's; useful for loot filters and group helpers. |
 
-Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The attackable flag is a fallback only when reaction is unavailable. Owned pets and totems are excluded from hostility checks.
+Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The attackable flag is a fallback only when reaction is unavailable. Units owned by the player (own pets and totems) are excluded from hostility checks.
 
 ## 4. Targeting and focus
 
@@ -136,7 +138,7 @@ Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The 
 | `AssistByName` | name or name;radius | true, hexLow, dist; or false, reason | Finds the named unit and targets that unit's current target. | Assist a named tank, leader or pet with one call; returns the found unit's low, not its target's low. |
 | `SetTargetCore` | unit token, full GUID or hex-low | true; or false, reason | Low-level target setter that bypasses the protected stock Lua path. | Programmatic target changes for addons/macros, e.g. auto-assist or loot routing; success means the engine call returned without SEH. |
 | `SetTargetToken` | unit token, full GUID or hex-low | true; or false, reason | Same branch as SetTargetCore, under the older name. | Compatibility name for addons that set target by token; identical behaviour and failure reasons. |
-| `ClearTargetCore` | — | true on engine call success | Clears the current target at the descriptor level. | Drop an auto-selected or loot target so it is not attacked again; stock ClearTarget is protected. |
+| `ClearTargetCore` | — | true unless the engine call raises an exception | Clears the current target at the descriptor level. | Drop an auto-selected or loot target so it is not attacked again; stock ClearTarget is protected. |
 | `LastTarget` | — | true or false | Re-targets the previous player target. | Return to combat target after looting a corpse or temporarily selecting another unit. |
 | `FocusByGuid` | unit token, full GUID or hex-low | true; or false, reason | Sets the focus unit by collision-aware lookup. | Quickly focus a specific ally or enemy without a mouse click. |
 | `SetFocusToken` | unit token | true or false | Sets the focus descriptor directly from a unit token. | One-call focus assignment for macros and addons that already know the unit token. |
@@ -163,8 +165,8 @@ Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The 
 
 | Command | Input | Returns | Description | In-game use |
 |---|---|---|---|---|
-| `InteractIn` | delay in ms, 0..5000 (empty = 0) | true or false | Presses the stock interact key (Ctrl+Shift+F6 by default) on a selected lootable corpse within about 5 yards, optionally after a delay. | AutoLootedRaven's loot opening: one delayed key press, foreground-checked and re-validated when it fires. |
-| `Loot` | slot number starting at 1 | 1 taken, 0 engine refused, -1 exception | Takes one item from an already-open loot window. | Auto-loot loops over slots to put loot into the bags without manual clicks. |
+| `InteractIn` | delay in ms, 0..5000 (empty = 0) | true or false | Presses Ctrl+Shift+F6 on the selected dead target within about 5 yards, optionally after a delay. It does not check whether the corpse has loot. | AutoLootedRaven's loot opening: one delayed key press, foreground-checked and re-validated when it fires. |
+| `Loot` | slot number starting at 1 (empty = 1) | 1 taken, 0 engine refused, -1 exception | Takes one item from an already-open loot window. | Auto-loot loops over slots to put loot into the bags without manual clicks. |
 
 ## 7. Files
 
@@ -186,7 +188,7 @@ Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The 
 
 | Command | Input | Returns | Description | In-game use |
 |---|---|---|---|---|
-| `ZoneSetN` | id \x01 key=value;… spec | true, "ok"; or false, error | Creates/updates up to 32 filled zones (radius, ttl, x/y/z, optional anchor g=, colours, mark). | RavenW2S draws warning circles/cones on the ground for enemy AoE, boss self-AoE and target auras. |
+| `ZoneSetN` | id \x01 key=value;… spec | true, "ok"; or false, error | Creates/updates up to 32 overlay zones (radius, ttl, x/y/z, optional anchor g=, colours, mark). | RavenW2S draws warning circles/cones on the ground for enemy AoE, boss self-AoE and target auras. |
 | `ZoneDelN` | zone id | true or false | Removes one zone by id. | Remove an individual dangerous circle/cone when its aura or cast expires. |
 | `ZoneClearN` | — | true | Removes all active overlay zones. | Clear the screen after combat, zone change, reload or when turning the visual pack off. |
 
@@ -195,8 +197,9 @@ Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The 
 - **One client build only.** Offsets are tied to the supported 1.14 client build. Any other
   build or patch will fail; a new client requires a new DLL.
 - **Protected input.** `InteractIn` is the only synthetic input path. It only sends the
-  interact key to a dead lootable corpse within about five yards, after checking that the
-  game is the foreground window. There is no generic key press, movement or combat input.
+  interact key to a selected dead target within about five yards, after checking that the
+  game is the foreground window. It does not check whether the corpse has loot. There is
+  no generic key press, movement or combat input.
 - **Files.** File commands only accept paths under `Logs\` or root-level text files. The
   limit is 32 MB; unsafe paths and incomplete writes return an error.
 - **Stability.** Memory reads are guarded, but an invalid pointer can still crash the

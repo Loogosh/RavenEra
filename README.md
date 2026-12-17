@@ -17,8 +17,9 @@ HearthDBGate("Command", "argument")    -- SQLite commands in the separate Hearth
 
 `RavenEraProxy` is also registered, but it is not a command dispatcher. It takes
 positional arguments; its documented use in 1.3 is the optional native binding helper
-`RavenEraProxy("F9", "INTERACTTARGET", "bind")`. It is not part of the 64-command
-`RavenEraGate` API.
+`RavenEraProxy(key, action, "bind")`. The current `InteractIn` flow binds Ctrl+Shift+F6:
+`RavenEraProxy("CTRL-SHIFT-F6", "INTERACTTARGET", "bind")`. `RavenEraProxy` is not part of
+the 64-command `RavenEraGate` API.
 
 The loader takes over three script-table entries that no addon uses and renames them to
 these names; the name strings live in the loader's own memory. No addon is required to
@@ -101,9 +102,9 @@ Anyone claiming otherwise is wrong. What this project does and does not do:
 | Adds files next to the executable | Yes — the four DLLs. |
 | Loads at startup under a system library name | Yes, `version.dll` is a proxy. |
 | Reads client memory | Yes. Every data command is a read of client structures. |
-| Writes client memory | **Yes, briefly and narrowly.** The loader rewrites three script-table function pointers at startup, and the client's own "protected action allowed" flag is set and restored around target/focus calls. No game data is written. |
-| Sends synthetic input | One key press only: `InteractIn`, and only when the current target is a dead corpse within ~5 yards. There is no generic key press, no key hold and no movement control. The key must be bound to `INTERACTTARGET`; bind it once per session with `RavenEraProxy("F9", "INTERACTTARGET", "bind")`. |
-| Automates gameplay by itself | **No.** The library has no timers of its own, no combat logic and no background loop; every command runs only when an addon calls it. |
+| Writes client memory | **Yes, briefly and narrowly.** The loader rewrites three script-table function pointers at startup; the gate writes the target/focus descriptors and temporarily changes the client's protected-action flag around target and loot operations. No saved game data is written. |
+| Sends synthetic input | One key press only: `InteractIn` sends Ctrl+Shift+F6, and only when the current target is a dead corpse within ~5 yards. There is no generic key press, no key hold and no movement control. AutoLootedRaven binds Ctrl+Shift+F6 to `INTERACTTARGET` (normally with `SetBinding`, with `RavenEraProxy("CTRL-SHIFT-F6", "INTERACTTARGET", "bind")` as fallback). |
+| Automates gameplay by itself | **No.** There is no combat logic and no autonomous decision loop; commands run when an addon calls them. Background workers only serve explicitly requested work: async AoE data, the delayed InteractIn press, or the overlay renderer. |
 
 Practical precautions, in order of importance:
 
@@ -133,8 +134,9 @@ This release contains binaries and documentation only.
   The async AoE and unit scans have their public calls on this thread. The AoE worker does
   its heavy work in the background; the unit scan spreads its work across frames.
 * **Interaction is protected.** `InteractIn` sends a real key press, which the client
-  accepts only for a valid lootable corpse. There is no general cast or protected-action
-  bypass in 1.3.
+  accepts only after the addon has selected a dead target in range. It does not check
+  whether the corpse has loot. There is no general cast API in 1.3; the narrow protected
+  target/focus setters and UI helpers in `API.md` are separate.
 * **Memory layout.** Every offset is specific to the supported build. A client update will break
   the libraries and they will need to be rebuilt.
 * **Stability.** Memory reads are guarded, but a wrong pointer can still crash the
