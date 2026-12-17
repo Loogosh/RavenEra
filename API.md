@@ -12,14 +12,19 @@ give a player in the game.
 ## How you call it
 
 ```lua
-RavenEraGate("Command", "argument")    -- RavenEra.dll gate: world, unit, loot, overlay
-RavenEraProxy("Command", "argument")   -- binding control and native calls
-HearthDBGate("Command", "argument")    -- SQLite gate (separate DLL)
+RavenEraGate("Command", "argument")    -- the 64-command API described in this document
+HearthDBGate("Command", "argument")    -- SQLite gate in the separate HearthDB DLL
 ```
 
 The gate is available directly; no addon is required to call it. Most commands take the
 command name and one payload string. `CreateMacro`, `EditMacro` and `SetAttribute` are the
 documented exceptions: they read the extra arguments directly.
+
+`RavenEraProxy` is also registered, but it is **not** a command dispatcher: it takes
+positional arguments, not a command name and payload. Its documented use in 1.3 is the
+optional native binding helper `RavenEraProxy(key, action, "bind")`, for example
+`RavenEraProxy("F9", "INTERACTTARGET", "bind")`. It is not one of the 64 `RavenEraGate`
+commands.
 
 ## The payload
 

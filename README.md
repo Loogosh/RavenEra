@@ -8,13 +8,17 @@ exact positions, distances, line of sight, target and focus control, raid marks,
 creature names and types, loot handling, AoE-zone data, overlay zones and a small set of
 protected UI operations.
 
-Everything is reached through three gate functions that live in the DLLs:
+The loader exposes three entry points that live in the DLLs:
 
 ```lua
 RavenEraGate("Command", "argument")    -- units, world, loot, overlay and protected UI
-RavenEraProxy("Command", "argument")   -- binding control and native calls
 HearthDBGate("Command", "argument")    -- SQLite commands in the separate HearthDB DLL
 ```
+
+`RavenEraProxy` is also registered, but it is not a command dispatcher. It takes
+positional arguments; its documented use in 1.3 is the optional native binding helper
+`RavenEraProxy("F9", "INTERACTTARGET", "bind")`. It is not part of the 64-command
+`RavenEraGate` API.
 
 The loader takes over three script-table entries that no addon uses and renames them to
 these names; the name strings live in the loader's own memory. No addon is required to
