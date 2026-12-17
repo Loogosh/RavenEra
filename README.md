@@ -1,46 +1,46 @@
 # RavenEra
 
-A low-level compatibility layer that extends the client's scripting API.
-It gives addon authors access to data and actions the client
-does not expose through its own scripting API: exact unit positions, distances, line of
-sight, target and focus control, raid marks, nameplates, creature names and types,
-the camera, loot handling, hardware input, and an embedded SQLite engine.
+**Version 1.3 — 2026-12-17**
+
+A low-level compatibility layer that extends the client's scripting API. It gives addon
+authors access to unit data and actions that the stock scripting API does not expose:
+exact positions, distances, line of sight, target and focus control, raid marks, nameplates,
+creature names and types, loot handling, AoE-zone data, overlay zones and a small set of
+protected UI operations.
 
 Everything is reached through three gate functions that live in the DLLs:
 
 ```lua
-RavenEraGate("Command", "argument")    -- unit, world, loot and input commands
+RavenEraGate("Command", "argument")    -- units, world, loot, overlay and protected UI
 RavenEraProxy("Command", "argument")   -- binding control and native calls
-HearthDBGate("Command", "argument")    -- SQLite commands
+HearthDBGate("Command", "argument")    -- SQLite commands in the separate HearthDB DLL
 ```
 
 The loader takes over three script-table entries that no addon uses and renames them to
-these names; the name strings live in the loader's own memory. Nothing in the client is
-shadowed and no addon is needed to call them.
+these names; the name strings live in the loader's own memory. No addon is required to
+call them.
 
-## Helper library
+See **[API.md](API.md)** for the complete command reference. It lists the **64 production
+`RavenEraGate` commands** and has an **In-game use** column for every command.
 
-`library/RavenEraLib.lua` (version 1.2) is **not part of the DLL** - it is installed
-separately and shipped only as a file next to it. It is a plain Lua file, not an addon: no
-frames, no events, nothing loads by itself. Drop it into your addon and call it.
+## Changes in 1.3
 
-```lua
-RavenEraLib.Call("Ping")                        -- one value
-RavenEraLib.Sept("ExportFile", path, text)      -- joins with \x01
-RavenEraLib.Pair("UnitDist", low_a, low_b)      -- joins with a comma
-RavenEraLib.Scan("40", "p", "d")                -- "40,p,d"
-RavenEraLib.BindInteract()                      -- F9 -> INTERACTTARGET
-```
-
-The gate takes only one payload string, and the separator depends on the command: `\x01`
-for the file and log commands, a comma for the pair commands and the scan flags. The
-library exists so callers do not have to remember which is which.
-
-See **[API.md](API.md)** for the full command reference, including the SQL API.
-
-**Version 1.2**
-
----
+- Production is reduced to the commands intended for addon authors. Developer and research
+  tools are kept in a separate dev build and are not part of the release.
+- `UnitGuidN` returns the exact low/high GUID halves; unit readers accept unit
+  tokens as well as short GUIDs; `UnitCreatureID`, `UnitCreatureFamilyID`,
+  `UnitIsPlusMob`, `UnitIsTapped` and `UnitIsTappedByPlayer` expose creature/loot state.
+- cooperative unit scanning through `ScanUnits2ReqN` / `ScanUnits2PollN`, and
+  non-blocking AoE-zone geometry through `AoeZonesReqN` / `AoeZonesPollN`.
+- `UnitSnapN`, `HostileFastN`, `ObjNearbyN`, `TargetByName`, `AssistByName`,
+  `CreateMacro`, `EditMacro`, `SetAttribute` and the overlay-zone API
+  (`ZoneSetN`, `ZoneDelN`, `ZoneClearN`).
+- **Removed:** `UnitNameFromGuid`, `UnitCreatureTypeID` and `NearbyLootable` aliases;
+  `ScanUnits`, `ScanUnits2`, `UseAct` and `UseAction`; and a number of old research-only
+  commands that are no longer in the production build. `/castguid` and `/cg` from the old
+  RavenScan are removed together with `UseAct`.
+- The 1.2 `RavenEraLib.Scan` helper targets the removed `ScanUnits` command. Do not use
+  that helper with 1.3; call `ScanUnits2ReqN` / `ScanUnits2PollN` directly.
 
 ## Scope
 
@@ -80,7 +80,7 @@ executable on disk stays untouched.
 Verify the installation from chat:
 
 ```
-/run print(RavenEraGate("Ping"))      -- unit gate, prints true
+/run print(RavenEraGate("Ping"))       -- unit gate, prints true
 /run print(HearthDBGate("GetVersion")) -- SQL gate, prints 0 4 1
 ```
 
@@ -97,8 +97,8 @@ Anyone claiming otherwise is wrong. What this project does and does not do:
 | Adds files next to the executable | Yes — the four DLLs. |
 | Loads at startup under a system library name | Yes, `version.dll` is a proxy. |
 | Reads client memory | Yes. Every data command is a read of client structures. |
-| Writes client memory | **Yes, briefly and narrowly.** The loader rewrites three script-table function pointers at startup, and the client's own "protected action allowed" flag is set and restored around target/focus/assist/cast calls (`ArmNextTarget`, `SetTargetCore`). No game data is written. |
-| Sends synthetic input | One key press only: `InteractKey` / `InteractIn`, and only when the current target is a dead, lootable corpse within 5 yards. There is no generic key press, no key hold and no movement control. The key must be bound to `INTERACTTARGET`; bind it once per session with `RavenEraProxy("F9", "INTERACTTARGET", "bind")`. |
+| Writes client memory | **Yes, briefly and narrowly.** The loader rewrites three script-table function pointers at startup, and the client's own "protected action allowed" flag is set and restored around target/focus calls. No game data is written. |
+| Sends synthetic input | One key press only: `InteractIn`, and only when the current target is a dead corpse within ~5 yards. There is no generic key press, no key hold and no movement control. The key must be bound to `INTERACTTARGET`; bind it once per session with `RavenEraProxy("F9", "INTERACTTARGET", "bind")`. |
 | Automates gameplay by itself | **No.** The library has no timers of its own, no combat logic and no background loop; every command runs only when an addon calls it. |
 
 Practical precautions, in order of importance:
@@ -126,9 +126,11 @@ This release contains binaries and documentation only.
 
 * **Single threaded.** The gates must be called from the client's script thread, which in
   practice means from addon code and event handlers. Do not call them from other threads.
-* **Protected actions.** Casting and interaction are protected by the client. The library
-  cannot trigger them directly; `InteractKey` sends a real key press, which the client
-  accepts.
+  The async AoE and unit scans have their public calls on this thread. The AoE worker does
+  its heavy work in the background; the unit scan spreads its work across frames.
+* **Interaction is protected.** `InteractIn` sends a real key press, which the client
+  accepts only for a valid lootable corpse. There is no general cast or protected-action
+  bypass in 1.3.
 * **Memory layout.** Every offset is specific to the supported build. A client update will break
   the libraries and they will need to be rebuilt.
 * **Stability.** Memory reads are guarded, but a wrong pointer can still crash the

@@ -1,367 +1,201 @@
 # RavenEra DLL API
 
-Complete command reference for the RavenEra libraries (RavenEra.dll, HearthDB.dll).
+**Version 1.3 — 2026-12-17**
+
+Complete command reference for the production `RavenEraGate` API in `RavenEra.dll`.
+
+This document lists the **64 production commands** only. The developer diagnostics used
+during reverse engineering are compiled into a separate dev build and are not part of a
+release. The **In-game use** column explains what the command is for and what an addon can
+give a player in the game.
 
 ## How you call it
 
 ```lua
-RavenEraGate("Command", "argument")    -- RavenEra.dll gate
-RavenEraProxy("Command", "argument")   -- RavenEra.dll proxy entry point
-HearthDBGate("Command", "argument")    -- HearthDB.dll gate
+RavenEraGate("Command", "argument")    -- RavenEra.dll gate: world, unit, loot, overlay
+RavenEraProxy("Command", "argument")   -- binding control and native calls
+HearthDBGate("Command", "argument")    -- SQLite gate (separate DLL)
 ```
 
-The loader takes over three script-table entries that no addon uses and renames them to
-these names; the name strings live in the loader's own memory, so nothing overwrites them.
-No addon is required to call them.
+The gate is available directly; no addon is required to call it. Most commands take the
+command name and one payload string. `CreateMacro`, `EditMacro` and `SetAttribute` are the
+documented exceptions: they read the extra arguments directly.
 
 ## The payload
 
-The native gate takes **exactly two arguments**: the command name and one payload
-string. Extra arguments are dropped, so a command that needs several values receives them
-inside that one string. **The separator depends on the command**, and the two are not
-interchangeable - the wrong one silently returns a wrong result:
+The gate normally takes two arguments: the command name and one payload string. Extra
+arguments to ordinary commands are ignored, so multiple values are joined in that string.
+The separator depends on the command:
 
-| Separator | Commands | Example |
+| Separator | Used by | Example |
 |---|---|---|
-| `\x01` (character 1) | `ExportFile`, `AppendFile`, `CombatLogAdd` | `RavenEraGate("ExportFile", path .. string.char(1) .. text)` |
-| `,` (comma) | `UnitDist`, `UnitBehindN`, `LosUnits`, and the flag list of `ScanUnits` / `ScanCorpses` | `RavenEraGate("UnitDist", low_a .. "," .. low_b)` |
+| `\x01` (character 1) | `ExportFile`, `AppendFile`, `ObjNearbyN`, `ZoneSetN` | `RavenEraGate("ExportFile", path .. string.char(1) .. text)` |
+| `,` | `UnitDist`, `UnitBehindN`, `LosUnits` (two units) | `RavenEraGate("UnitDist", "player,target")` |
+| `;` | `TargetByName`, `AssistByName` (name and radius) | `RavenEraGate("TargetByName", "Starving Snickerfang;80")` |
 
-Building the payload is the caller's job. `RavenEraLib` (a plain Lua file, no addon
-required) does it for you:
+Commands ending in `N` return numbers; many of the older commands without `N` return a
+formatted string. Prefer numeric commands for calculations.
 
-```lua
-RavenEraLib.Call("Ping")                              -- one value
-RavenEraLib.Sept("ExportFile", path, text)            -- joins with \x01
-RavenEraLib.Pair("UnitDist", "player", "target")   -- joins with a comma
-RavenEraLib.Scan("40", "p", "d")                      -- "40,p,d"
-RavenEraLib.BindInteract()                            -- F9 -> INTERACTTARGET
-```
-
-Commands ending in `N` return real numbers; the same command without `N` returns a
-formatted string. Prefer the `N` variants.
-
-
-> **Threading note.** The gate may only be called from the client's Lua thread —
-> that is, from addon code. Calling it from another thread is unsupported.
-
----
-
-## Helper library
-
-`library/RavenEraLib.lua` (version 1.2) is **not part of the DLL** and is installed
-separately: copy the file into your addon. It is a plain Lua file, not an addon - it defines
-the global `RavenEraLib` when included and does nothing else. It builds the payloads the
-gate expects and resolves the gate names for you.
-
-| Call | What it does |
-|---|---|
-| `RavenEraLib.VERSION` | library version, matches the release |
-| `RavenEraLib.Gate([name])` | returns a gate function; without a name the first available of `RavenEraGate`, `RavenEraProxy`, `HearthDBGate`, with the offline names `RavenEra_S0` / `RavenEra_S1` as fallbacks |
-| `RavenEraLib.Call(cmd[, arg])` | one value, or none |
-| `RavenEraLib.Sept(cmd, ...)` | joins every value with `\x01` - for `ExportFile`, `AppendFile`, `CombatLogAdd` |
-| `RavenEraLib.Pair(cmd, a, b)` | joins two values with a comma - for `UnitDist`, `UnitBehindN`, `LosUnits`; each side may be a low or a unit token |
-| `RavenEraLib.Scan(radius, ...)` | builds `"40,p,d"` for `ScanUnits` |
-| `RavenEraLib.BindInteract([key][, action])` | binds the interact key, default `F9` to `INTERACTTARGET` |
-
-Each call returns whatever the gate returned, or `nil, "gate missing"` when the gate is not
-loaded.
+> **Threading note.** Call the gate from the client's Lua thread (addon code). Calling it
+> from another thread is unsupported.
 
 ## Parameter formats
 
-Every command below uses these placeholders. Passing the wrong one is the most
-common source of "the command returned nothing".
-
 | Placeholder | Meaning | Example |
 |---|---|---|
-| `<low>` | **Low part of a GUID** — the last segment of `UnitGUID`, hexadecimal. Case-insensitive, `0x` optional. This is what most commands want. | `"277b29"` |
-| `<guid>` | **Full GUID string**, or `<low>`. Both are accepted. | `"Creature-0-1-0-0-6466-0000003025"` |
-| `<token>` | **Unit token** as used by the stock API. See the list below. | `"target"` |
-| `<num>` | Decimal number. | `"1500"` |
-| `<a>,<b>` | Two values separated by a **comma**, no spaces. Each side is a `<low>` or a `<token>`. | `"242f,277b29"`, `"player,target"` |
+| `<low>` | Low part of a GUID: the trailing hexadecimal part of `UnitGUID`. Case-insensitive. | `"277b29"` |
+| `<guid>` | Full GUID text (`Player-…`, `Creature-…`, `Pet-…`) **or** a short low. | `"Creature-0-1-0-0-6466-0000003025"` |
+| `<token>` | A stock unit token: `player`, `target`, `focus`, `mouseover`, `pet`, `targettarget`, `party1`…`party4`, `raid1`…`raid40`, `boss1`…`boss8`, `nameplate1`…`nameplate40`. | `"target"` |
 | `<radius>` | Decimal radius in yards. | `"40"` |
-| `<path>` | Path relative to the game folder. `..` and absolute paths are rejected. | `"Logs\\out.txt"` |
-| `<text>` | Free text; may contain `\x01` only as an internal separator. | `"line one\r\n"` |
+| `<path>` | Relative to the game folder: `Logs\…` (any depth) or a root-level `.log/.txt/.csv` file. | `"Logs\\out.txt"` |
 
-### How to get a `<low>`
+`UnitGuidN(token)` returns both `low` and `high` halves. Commands that accept `<guid>` or a
+unit token use a collision-aware resolver: a bare low that matches two different live
+objects is rejected instead of picking one at random. In particular, the target/focus
+setters, `UnitNameN`, `UnitGuidN` and the unit readers listed below accept tokens.
 
-```lua
-local low = UnitGUID("target"):match("(%x+)$")     --> "277b29"
-```
-
-`UnitGUID` returns `Creature-0-1-0-0-6466-0000003025`; `:match("(%x+)$")` keeps the
-`3025` part. Never pass the full string to a `<low>` parameter — use `<guid>` or the
-`-Low` command variant instead.
-
-### Valid `<token>` values
-
-`player`, `target`, `focus`, `mouseover`, `pet`, `targettarget`, `pettarget`,
-`party1`…`party4`, `pet1`…`pet4`, `raid1`…`raid40`, `raidpet1`…`raidpet40`,
-`boss1`…`boss8`, `nameplate1`…`nameplate40`, `arena1`…`arena5`.
-
-`RavenEraGate("UnitCandidateList")` prints the tokens this client actually accepts.
-
-### Which commands take which
-
-| Parameter | Commands |
-|---|---|
-| `<low>` | `UnitHP`, `UnitHPN`, `UnitStats`, `UnitStatsN`, `UnitPowerN`, `UnitResist`, `UnitResistN`, `UnitReach`, `UnitReachN`, `UnitNameN`, `UnitTypeN`, `UnitOwner`, `UnitTarget`, `Assist`, `ReactionN`, `Reaction`, `IsHostile`, `LootProbe`, `LootProbeN`, `TokenForGuid` |
-| `<low>` **or** `<token>` | `UnitPos`, `UnitPosN`, `ObjByGuid`, `ScanObj` |
-| `<guid>` | `TargetByGuid`, `FocusByGuid` |
-| `<low>` only | `TargetByGuidLow` |
-| `<token>` **or** `<guid>` | `SetTargetCore`, `SetTargetToken`, `ResolveToken`, `SetFocusToken`, `NameplateIndex` |
-| `<a>,<b>` | `UnitDist`, `UnitBehindN`, `LosUnits` |
-
----
-
-## 1. Core and diagnostics
-
-| Command | Returns | Description |
-|---|---|---|
-| `Ping` | `true` | Sanity check: the DLL is loaded and the gate answers. |
-| `Caps` | `number` | Capability bitmask (reserved for feature detection). |
-| `GetVersion` / `ver` | `0, 1` | Gate protocol version. |
-| `ArmNextTarget` | `true` | Arms the secure bit for the next protected engine call. |
-| `GetLocalPlayer` | `string` | Address of the local player object (hex). |
-| `UnitCandidateList` | `string` | All unit tokens this client accepts, space separated. |
-
----
-
-## 2. Object manager
-
-| Command | Returns | Description |
-|---|---|---|
-| `ObjMgr` | `"begin/end/count"` | Addresses and size of the object container (diagnostics). |
-| `ObjCount` | `number` | Number of live objects. |
-| `ObjDbg` | `string` | Dumps the object container (diagnostics). |
-| `ObjByGuid(<low> or <token>)` | `"found=… vt=… pos=…"` | Object address, vtable and position. Searches the container and memory, so the unit does not have to be your target. A zero GUID returns `found=null` at once. |
-| `ScanObj(<low>)` | `"found=… pos=…"` | Same lookup, shorter output (diagnostics). |
-| `TokenForGuid(<low>)` | `string` | Unit token for that GUID (`"player"`, `"nameplate3"`), when the client has one. |
-
----
-
-## 3. Unit data (read-only)
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `UnitPos(<low\|token>)` | unit | `"r=1 x y z o"` | Position and orientation as text. |
-| `UnitPosN(<low\|token>)` | unit | `ok, x, y, z, o` | Same as numbers. |
-| `UnitStats(<low>)` | low | `"r=1 hp=… max=… pow=… maxpow=… level=… armor=…"` | Full stat block as text. |
-| `UnitStatsN(<low>)` | low | `ok, hp, maxhp, power, maxpower, level` | Same as numbers. |
-| `UnitHP(<low>)` | low | `"r=1 hp=… max=… level=…"` | Health and level as text. |
-| `UnitHPN(<low>)` | low | `ok, hp, maxhp, level` | Health and level as numbers. |
-| `UnitPowerN(<low>)` | low | `ok, power, maxpower` | Mana/rage/energy. |
-| `UnitResist(<low>)` | low | `"r=1 armor=… holy=… fire=…" …` | Armor and the six resistances as text. |
-| `UnitResistN(<low>)` | low | `ok, armor, holy, fire, nature, frost, shadow, arcane` | Same as numbers (8 values). |
-| `UnitReach(<low>)` | low | `"ok=1 reach=… radius=…"` | Combat reach and hit radius as text. |
-| `UnitReachN(<low>)` | low | `ok, reach, radius` | Same as numbers. |
-| `UnitNameN(<low>)` | low | `string` | Name from the creature record (e.g. `Voidwalker` for a renamed pet). |
-| `UnitTypeN(<low>)` | low | `number, string` | Creature type id and name (`3, "Demon"`). |
-| `UnitOwner(<low>)` | low | `"ok=1 lo=… hi=…"` | Owner GUID of a pet or totem; `lo=0` when there is no owner. |
-| `UnitTarget(<low>)` | low | `string` | Low GUID of **what that unit is targeting**. Same as the client's `targettarget`. |
-| `UnitLastTarget()` | — | `string` | Low GUID of the last unit you had targeted. |
-| `LastTarget()` | — | `true` | Re-targets the unit from `UnitLastTarget`. |
-| `UnitDist(<a>,<b>)` | two lows | `number` | Distance in yards between two units; `-1` when either is not found. |
-| `UnitBehindN(<a>,<b>)` | two lows | `ok, behind, angle` | Is `b` behind `a` (angle ≥ 90°). |
-
----
-
-## 4. Reaction and hostility
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `ReactionN(<low>)` | low | `number` | Reaction `1`…`8`: 1 hated, 2 hostile, 3 unfriendly, 4 neutral, 5 friendly, 6+ honoured. |
-| `Reaction(<low>)` | low | `string` | `"5 friendly"`, `"4 neutral"`, `"2 hostile"`. |
-| `IsHostile(<low>)` | low | `bool` | `true` only for reaction ≤ 3. Neutral mobs and friendly pets return `false`. |
-
-Rules used by the scans:
-
-| Meaning | Rule |
-|---|---|
-| hostile | reaction ≤ 3 |
-| attackable | reaction ≤ 4 (neutral is attackable, friendly is not) |
-| friendly | reaction ≥ 5 |
-
-The attackable **flag** in the descriptor is unreliable on its own: neutral NPCs such
-as Gamon are attackable but do not carry it.
-
----
-
-## 5. Targeting
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `TargetByGuid(<guid>)` | full GUID or low | `bool` | Sets your target. Accepts `Creature-…-HEX` or bare hex. |
-| `TargetByGuidLow(<low>)` | low only | `bool` | Same, but strictly a low part. |
-| `SetTargetCore(<token\|guid>)` | token or GUID | `bool` | Kernel-level target set; works where the stock API is protected. |
-| `SetTargetToken(<token\|guid>)` | token or GUID | `bool` | Alias of `SetTargetCore`. |
-| `Assist(<low>)` | low | `bool` | **Takes the target of that unit**: reads its target GUID and makes it yours. Fails when the unit has no target. |
-| `ClearTargetCore()` | — | `true` | Clears the target. |
-| `ResolveToken(<token\|guid>)` | token or GUID | `"r=1 lo=… hi=…"` | Resolves a token (or GUID) to the raw GUID halves. Empty payload resolves the current target. |
-
-`Assist` needs the unit's **low**, not a token:
+Example GUID handling:
 
 ```lua
-local low = UnitGUID("target"):match("(%x+)$")
-print(RavenEraGate("Assist", low))     --> true, and your target becomes what that unit targets
+local ok, low, high = RavenEraGate("UnitGuidN", "target")
+local full = UnitGUID("target")                    -- e.g. Creature-0-1-0-0-12201-000000D82E
+local name = RavenEraGate("UnitNameN", full)       -- works with full GUID or token
 ```
-
-If that unit has no target of its own, `Assist` returns `false` and your target does
-not change.
-
----
-
-## 6. Focus
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `SetFocusToken(<token\|guid>)` | token or GUID | `bool` | Sets the focus unit. |
-| `FocusByGuid(<guid>)` | full GUID or low | `bool` | Same, taking a GUID. |
-| `FocusDesc()` | — | `"lo=… hi=…"` | Focus GUID halves. |
-| `ClearFocus()` | — | `true` | Clears the focus. |
-
----
-
-## 7. Scanning
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `ScanUnits(<radius>[,p][,d][,h][,a])` | radius + flags | `n, list, "slots=… live=… inrange=… passed=…"` | All units in range. |
-| `ScanCorpses(<radius>)` | radius | `n, list` | Lootable corpses only. |
-| `NearestHostileN(<radius>)` | radius | `low, dist, hp, level` | Nearest unit with reaction ≤ 3. |
-| `NearestAttackableN(<radius>)` | radius | `low, dist, hp, level` | Nearest unit with reaction ≤ 4. |
-| `ScanNameplates()` | — | `n, list` | Visible nameplates (`1:guid 2:guid …`). |
-| `ScanMarks()` | — | `n, list` | Raid marks (`4:guid …`). |
-| `NameplateGuid(<num>)` | 1-based index | `string` | Low GUID behind that nameplate slot. |
-| `NameplateIndex(<token\|guid>)` | token or GUID | `number` | Nameplate slot of a unit, `-1` when it has none. |
-| `MarkGuid(<num>)` | 1…8 | `string` | Low GUID carrying that raid mark. |
-
-### Flags
-
-| Flag | Meaning |
-|---|---|
-| `p` | include players |
-| `d` | include dead units |
-| `h` | only hostile (reaction ≤ 3) |
-| `a` | only attackable (reaction ≤ 4) |
-
-### List format
-
-Each entry is `guid:dist:hp:maxhp:level:kind`, separated by spaces:
-
-```
-277b29:12.1:288:288:12:n 2c4:16.0:847:847:25:n
-```
-
-`kind` is `n` (NPC), `p` (player) or `d` (dead).
-
-The first return value is the number of entries; the third explains how many objects
-were seen and why some were filtered out.
-
----
-
-## 8. Loot
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `LootProbe(<low>)` | low | `"rc=1 obj=… id=… hasLoot=… canLoot=…"` | Loot state of a corpse as text. |
-| `LootProbeN(<low>)` | low | `ok, hasLoot, canLoot, id` | Same as numbers. `canLoot` is unreliable — the client reports `0` even at 0.3 yards where looting works. |
-| `Loot([<num>])` | slot, default 1 | `number` | Takes that loot slot of the open window. `1` = taken, `0` = nothing. |
-
-The loot window must already be open — see `InteractIn`.
-
----
-
-## 9. Interaction (the only synthetic input)
-
-The library deliberately exposes **one** input action. There is no generic key press,
-no key hold and no movement control.
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `InteractKey()` | — | `bool` | Presses the user's interact key, which fires `INTERACTTARGET`. |
-| `InteractIn([<num>])` | delay ms, default `0` | `bool` | Same, after a delay, from a worker thread. |
-
-Both commands refuse to press anything unless **all** of these hold:
-
-| Condition | Checked |
-|---|---|
-| the current target exists | in the client's target slot |
-| the target is a corpse | descriptor health is `0` |
-| the corpse still has loot | the client's own "has loot" query |
-| the corpse is within interact range | `<= 5` yards from the player |
-
-Anything else returns `false` and no key is sent.
-
-The key itself is fixed: `F9`. It must be bound to `INTERACTTARGET`, and the
-library can only ever trigger that one action, never an arbitrary key. The binding is
-set through the proxy entry point, which reaches the client's own `SetBinding`:
-
-```lua
-RavenEraProxy("F9", "INTERACTTARGET", "bind")   --> 1
-```
-
-Run it once per session, or call `RavenEraLib.BindInteract()` from your addon on load.
-
-## 10. Camera
-
-| Command | Returns | Description |
-|---|---|---|
-| `CameraPosN()` | `ok, x, y, z` | Camera position. |
-| `CameraAnglesN()` | `ok, yaw, pitch, distance` | Camera orientation and distance to the target. |
-| `CameraAllN()` | `ok, x, y, z, yaw, pitch, distance` | Everything in one call. |
-
----
-
-## 11. Files
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `ExportFile(<path>\x01<text>)` | path + text | `bool` | Overwrites a file with `text`. |
-| `AppendFile(<path>\x01<text>)` | path + text | `bool` | Appends to a file. |
-| `ImportFile(<path>)` | path | `string` or `"open failed"` | Reads a whole file. |
-| `CombatLogAdd(<line>[\x01<mode>])` | line + mode | `bool` | Writes a line into the combat log files. |
-
-Paths are relative to the game folder; `..`, `/` and absolute paths are rejected by
-`ExportFile` with `"unsafe path"`.
-
-`CombatLogAdd` modes:
-
-| Mode | Effect |
-|---|---|
-| *(none)* | Timestamped line into the session `Logs\WoWCombatLog-*.txt` and the root `WowCombatLog.txt`. |
-| `raw` | Same, plus `WoWRawCombatLog.txt`. |
-| `root` | Only the root `WowCombatLog.txt`, timestamped. |
-| `plain` | No timestamp, root file only. |
-
----
-
-## 12. Diagnostics
-
-| Command | Payload | Returns | Description |
-|---|---|---|---|
-| `Los()` | — | `"ctx=… open=… ground=…"` | Line-of-sight context. |
-| `LosUnits(<a>,<b>)` | two lows | `"insight=… hit=… d=… dist=…"` | Line of sight between two units. `hit=1, insight=0` means something blocks it. |
-
----
-
-## Common mistakes
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| Command returns nothing | Wrong parameter format | Check the table above: `<low>` vs `<guid>` vs `<token>`. |
-| `Assist` returns `false` | That unit has no target | It only works when the unit itself targets something. |
-| `UnitTarget` returns nothing | Same | The unit is not targeting anything. |
-| `Loot` returns `0` | No loot window open | Target a lootable corpse in range, then call `InteractIn` and wait ~1 s. |
-| `ScanUnits` misses a unit | Flag filter or radius | Check the `h`/`a` flags and the radius. |
-| `ExportFile` returns `"unsafe path"` | `..` or `/` in the path | Use backslashes relative to the game folder. |
-| Second argument ignored | The gate takes only two arguments | Join extra values with `\x01`. |
 
 ## Status conventions
 
 | Form | Meaning |
 |---|---|
-| `true` / `false` | Plain boolean result. |
-| `1` / `0` | Numeric result. |
-| no values | The unit or object was not found. |
-| `ok` as first value | Boolean success of an `N` command; the rest is valid only when it is `true`. |
-| `<cmd>N` vs `<cmd>` | Numbers vs formatted text. |
+| `true` / `false` | Boolean result. |
+| `true, …` | Success plus extra results; for `N` commands the rest is valid when the first value is true. |
+| no values / `nil` | The unit or object was not found. |
+| `false, reason` | Target/focus operations may return `"ambiguous guid"`, `"not found"` or `"core call failed"`. |
+| `<cmd>N` / `<cmd>` | Numeric results versus formatted text. |
+
+## 1. Core and identity
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `Ping` | — | true | Sanity check that RavenEra.dll is loaded and the gate answers. | Health check before enabling any addon feature; if it is not true, hide the feature instead of producing Lua errors. |
+| `GetVersion` | — | 0, 1 | Gate protocol version. This is not the game build. | Check that the expected gate is present during addon startup; do not use it as a game-version test. |
+| `GetLocalPlayer` | — | Hex address string (zero string while the player is not available) | Raw pointer to the local-player object. Not a GUID and not a unit token. | Readiness check before player-dependent scans; helps avoid reading data during loading, death or a zone change. |
+| `UnitGuidN` | unit token | true, hexLow, hexHigh; or false | Resolves a unit token to both halves of its GUID. | Store or compare exact unit identity; distinguish a pet from a creature that has the same short GUID low. Feed the high half to collision-aware commands. |
+| `ResolveToken` | unit token; empty means target | "r=… lo=… hi=…" | Diagnostic string with the low/high GUID halves resolved from a unit token. | Developer debugging of token-to-GUID mapping; ordinary addons normally do not need this. |
+| `TokenForGuid` | low or unit token | unit token string or nil | Finds a standard unit token (player, target, nameplateN, …) for that GUID. | Calls stock Unit API functions (UnitName, UnitAura, UnitHealth) when you only have a GUID; first match wins, so it is not collision-safe. |
+| `UnitNameN` | guid text, hex-low or unit token | string name; nil, "ambiguous guid"; or nil | Returns the creature-info name (or inline/player name when available). | Show names, build search lists and nameplates without changing your target. For a tamed pet this is the template name (e.g. Rabid Longtooth), not the owner-given nickname. |
+
+## 2. Objects, position and geometry
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `ObjByGuid` | low or unit token | "found=… vt=… pos=x,y,z" or found=null | Fast object lookup without a heap scan; accepts a token too. | Diagnostics and advanced addons that need the object address, vtable or position; found=null does not prove the object does not exist. |
+| `ObjNearbyN` | x \x01 y \x01 z \x01 radius | n and "guid:x:y:z;…" (up to 8 nearest objects) | Finds nearby objects around an arbitrary point. | Rare spell-object discovery in the RavenW2S events path; most addons do not need it. |
+| `UnitPos` | low or unit token | "r=1 x y z o" or zeroed string | Position and facing as a string. | Simple coordinate display and logs; for numeric geometry use UnitPosN. |
+| `UnitPosN` | low or unit token | ok, x, y, z, o | Numeric position and facing. | Distances, line-of-sight preparation, directional arrows and overlay geometry. |
+| `UnitDist` | a,b (each low or token) | dist, rawdist, 1; or -1, ra, rb | 3D distance with both units' combat reach subtracted. | Range checks that respect model size; tells whether a melee attack or spell is in reach of a target. |
+| `UnitBehindN` | a,b (each low or token) | ok, behind, angle | Whether a is behind b, with the angle in degrees. | Positional ability hints (backstab) and auto-facing checks. |
+| `UnitSnapN` | unit token | 16 values: ok, "guid", guidLow, objX,objY,objZ, liveX,liveY,liveZ, facing, six extra numbers | Extended position snapshot: static object position, live-model position, facing and extra candidates. | Centres target-based ground zones on moving models in the optional RavenW2S events path; for an ordinary position use UnitPosN. |
+| `LosUnits` | a,b (each low or token) | "insight=… hit=… d=… dist=…" or err=… | Line-of-sight test between two units. | Check whether a target is in clear line for a pull, shot or spell without wasting resources; insight=1 means the ray is clear. |
+
+## 3. Reaction, health and unit state
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `ReactionN` | low or unit token | reaction 1…8, or no value | Reaction of the unit to the player: 1 hated, 2 hostile, 3 unfriendly, 4 neutral, 5 friendly, 6+ honoured. | Colour and filter friendlies, neutrals and enemies; sort target lists by threat/reaction. |
+| `IsHostile` | low or unit token | true or false | Reaction <= 3 counts as hostile; the attackable flag is only a fallback. | Decide whether a unit is an enemy for filters, targeting helpers and warning effects. |
+| `HostileFastN` | low or unit token | true or false | Fast hostility check from the shared object list. | Bulk classification of many units or AoE-zone casters; for one important check use IsHostile. |
+| `UnitHPN` | low or unit token | ok, hp, maxhp, level | Health and level as numbers. | Health bars, danger warnings, execute checks and target comparisons. |
+| `UnitPowerN` | low or unit token | ok, power, maxpower, powerType | Current/max resource and type (0 mana, 1 rage, 2 focus, 3 energy). | Resource bars and warnings that a spell costs more mana/energy than you have. |
+| `UnitStats` | low or unit token | r=1 hp=… max=… pow=… maxpow=… level=… armor=… | Full stat summary as text. | Logs, tooltips and diagnostics; use UnitStatsN for arithmetic. |
+| `UnitStatsN` | low or unit token | ok, hp, maxhp, power, maxpower, level, armor | Numeric stat block including armor. | Custom unit frames and comparisons of targets; feeds damage or survivability calculations. |
+| `UnitReachN` | low or unit token | ok, reach, radius | Combat reach and hit radius. | Exact melee-range checks for large or small models and for UnitDist-based helpers. |
+| `UnitResistN` | low or unit token | ok, armor, holy, fire, nature, frost, shadow, arcane | Armor and seven magic-school resistances. | Choose the most effective damage school and show defensive stats of a target. |
+| `UnitOwner` | low or unit token | "ok=1 lo=… hi=…" | Owner GUID of a pet or totem; lo=0 when there is no owner. | Tell your own pet or totem from someone else's, and target/assist the owner instead of the minion. |
+| `UnitTarget` | low or unit token | Low GUID of that unit's current target, or nothing | Reads what the selected unit is targeting. | See who a tank or your pet is attacking; build assist logic without switching the player's target first. |
+| `UnitTypeN` | low or unit token | typeId, typeName | Creature type id and English name (Beast, Demon, Undead, …; Unknown outside 1..11). | Filter targets by creature type and suggest spells that work on that type. |
+| `UnitCreatureID` | low or unit token | number or nil | Template entry of the creature from its descriptor. | Identify the exact NPC/mob for loot tables, rare databases and quest helpers. |
+| `UnitCreatureFamilyID` | low or unit token | number; nil when not found | Creature family id; 0 means no family. | Classify wolves, cats and other pet families for filter and database purposes. |
+| `UnitIsPlusMob` | low or unit token | true/false; nil when not found | True when the PLUS_MOB flag or creature rank 1..3 is set. | Mark elite, boss and plus mobs separately from trash. |
+| `UnitIsTapped` | low or unit token | true/false; nil when not found | Whether the unit or corpse is already tapped (claimed as loot) by anyone. | Avoid fighting or walking to a mob/corpse already claimed by another player. |
+| `UnitIsTappedByPlayer` | low or unit token | true/false; nil when not found | Whether the tap belongs to the player. | Separate your own loot from another player's; useful for loot filters and group helpers. |
+
+Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The attackable flag is a fallback only when reaction is unavailable. Owned pets and totems are excluded from hostility checks.
+
+## 4. Targeting and focus
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `TargetByGuid` | unit token, full GUID or hex-low | true; or false, reason | Sets the player's target with a collision-aware and GUID-type-aware lookup. | Target a specific NPC or player by known GUID without clicking its model; leaves the target alone on ambiguous low. |
+| `TargetByGuidLow` | unit token, full GUID or hex-low | true; or false, reason | Same collision-aware target setter; kept for callers of the old short-GUID name. | Target a unit by short GUID for lists, loot helpers and assist logic. |
+| `TargetByName` | name or name;radius | true, hexLow, dist; or false, "bad name"/"not found" | Targets the nearest unit with an exact case-insensitive name inside the radius (default 40). | Pull or loot a particular quest/rare mob by name without hunting for it on screen; the player is never matched. |
+| `AssistByName` | name or name;radius | true, hexLow, dist; or false, reason | Finds the named unit and targets that unit's current target. | Assist a named tank, leader or pet with one call; returns the found unit's low, not its target's low. |
+| `SetTargetCore` | unit token, full GUID or hex-low | true; or false, reason | Low-level target setter that bypasses the protected stock Lua path. | Programmatic target changes for addons/macros, e.g. auto-assist or loot routing; success means the engine call returned without SEH. |
+| `SetTargetToken` | unit token, full GUID or hex-low | true; or false, reason | Same branch as SetTargetCore, under the older name. | Compatibility name for addons that set target by token; identical behaviour and failure reasons. |
+| `ClearTargetCore` | — | true on engine call success | Clears the current target at the descriptor level. | Drop an auto-selected or loot target so it is not attacked again; stock ClearTarget is protected. |
+| `LastTarget` | — | true or false | Re-targets the previous player target. | Return to combat target after looting a corpse or temporarily selecting another unit. |
+| `FocusByGuid` | unit token, full GUID or hex-low | true; or false, reason | Sets the focus unit by collision-aware lookup. | Quickly focus a specific ally or enemy without a mouse click. |
+| `SetFocusToken` | unit token | true or false | Sets the focus descriptor directly from a unit token. | One-call focus assignment for macros and addons that already know the unit token. |
+| `ClearFocus` | — | true if the descriptor write succeeded | Clears the focus descriptor. | Release the focus slot after a fight or before assigning a new focus target. |
+
+## 5. Scanning and AoE-zone discovery
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `ScanCorpses` | radius (default 40) | "n=N" and a "guid:dist:hasLoot …" list | Finds dead units with loot in the radius; hasLoot comes from the engine. | Core of AutoLootedRaven: walks to nearby corpses that actually have loot. |
+| `ScanMarks` | — | "n=K m:guid …" one string | Reads the eight raid-marker slots into a compact list. | Raid/assist addons can sort targets or show which mob carries skull, moon, star and other marks. |
+| `ScanNameplates` | — | "n=K 1:guid 2:guid …" or exactly "n=0" | Lists visible nameplate slots and their GUID-lows in one pass. | Nameplate addons, castbars and clickable overlays can bind a visible nameplate to the exact unit. |
+| `LootProbe` | low or unit token | "rc=… obj=… id=… hasLoot=… canLoot=…" | Asks the engine whether a corpse has loot and whether it can be opened. | Check loot before moving or pressing interact; hasLoot is the reliable field, canLoot is not. |
+| `ScanUnits2ReqN` | radius[,d] (default 40) | generation (number) | Starts a cooperative time-sliced unit scan; d includes dead units. | RavenScan's main scan: updates a nearby-unit list without freezing the game frame. |
+| `ScanUnits2PollN` | — | state, generation, ageMs, count, list, processed, total | Advances the cooperative scan by about 3 ms and returns its progress. | Call from OnUpdate; when state=2 use count and the 15-field list: guid;dist;hp;mx;lvl;kind;reaction;utype;name;hipart;reactRaw;pw;mpw;inCombat;rank. |
+| `AoeZonesN` | — | count and a geometry string | Blocking scan of live ground AoE objects (spell, caster GUID, radius, position, hostile flag). | Read all active enemy ground zones at once for a warning overlay; blocking, so the async trio below is preferred. |
+| `AoeZonesReqN` | — | 1 or 0 | Requests a background recalc of AoE-zone geometry. | After an enemy cast this asks the worker for fresh zones; the result is read through AoeZonesPollN. |
+| `AoeZonesPollN` | — | generation, busy, pending, count, lastMs, scans, zones | Returns the latest worker snapshot and worker status. | Drives RavenW2S warnings: dangerous circles/cones are drawn from the new snapshot without a main-thread memory scan. |
+| `AoeZonesAsyncVersionN` | — | 1 if async AoE API/worker is available, else 0 | Feature probe that also lazily starts the AoE worker. | Hidden integration detail for RavenW2S; ordinary addon authors do not need this. |
+
+`ScanUnits2ReqN` / `ScanUnits2PollN` are the canonical unit scan for UI use. The synchronous `ScanUnits` and `ScanUnits2` commands were removed: they blocked the Lua thread. The polling call should be made from OnUpdate; when `state == 2`, the list contains 15 semicolon-separated fields per unit: `guid;dist;hp;mx;lvl;kind;reaction;utype;name;hipart;reactRaw;pw;mpw;inCombat;rank`.
+
+## 6. Loot and interaction
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `InteractIn` | delay in ms, 0..5000 (empty = 0) | true or false | Presses the stock interact key (Ctrl+Shift+F6 by default) on a selected lootable corpse within about 5 yards, optionally after a delay. | AutoLootedRaven's loot opening: one delayed key press, foreground-checked and re-validated when it fires. |
+| `Loot` | slot number starting at 1 | 1 taken, 0 engine refused, -1 exception | Takes one item from an already-open loot window. | Auto-loot loops over slots to put loot into the bags without manual clicks. |
+
+## 7. Files
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `ImportFile` | path | contents string; or nil, err | Reads a text file under Logs/ or a root log file (max 32 MB). | Load addon configuration/reports or data exchanged with an external tool; only Logs and root .log/.txt/.csv are allowed. |
+| `ExportFile` | path \x01 text | true; or nil, err | Overwrites an allowed text file with up to 32 MB. | Save reports, session statistics and debug data for analysis; unsafe paths are rejected. |
+| `AppendFile` | path \x01 text | true; or nil, err | Appends text to an allowed file (max 32 MB per write). | Keep a growing combat/event log across the session without rewriting previous lines. |
+
+## 8. Protected frames and macros
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `SetAttribute` | frame, name, value as separate arguments | true; or false, message | Sets a secure-frame attribute through the protected gate, including in combat. | Update macrotext or another secure frame attribute for action bars and unit frames without manual editing. |
+| `CreateMacro` | name, icon, body[, isLocal] as separate arguments | macro index; or false, message | Creates a standard WoW macro through the protected gate. | Addon setup can create a rotation/marker macro for the player once and bind it to a button. |
+| `EditMacro` | index[, name, icon, body] as separate arguments | macro index; or false, message | Edits an existing macro; nil leaves fields unchanged. | Keep dynamic macros in sync with talents or the current situation without opening the macro UI. |
+
+## 9. Overlay zones
+
+| Command | Input | Returns | Description | In-game use |
+|---|---|---|---|---|
+| `ZoneSetN` | id \x01 key=value;… spec | true, "ok"; or false, error | Creates/updates up to 32 filled zones (radius, ttl, x/y/z, optional anchor g=, colours, mark). | RavenW2S draws warning circles/cones on the ground for enemy AoE, boss self-AoE and target auras. |
+| `ZoneDelN` | zone id | true or false | Removes one zone by id. | Remove an individual dangerous circle/cone when its aura or cast expires. |
+| `ZoneClearN` | — | true | Removes all active overlay zones. | Clear the screen after combat, zone change, reload or when turning the visual pack off. |
+
+## Notes and caveats
+
+- **One client build only.** Offsets are tied to the supported 1.14 client build. Any other
+  build or patch will fail; a new client requires a new DLL.
+- **Protected input.** `InteractIn` is the only synthetic input path. It only sends the
+  interact key to a dead lootable corpse within about five yards, after checking that the
+  game is the foreground window. There is no generic key press, movement or combat input.
+- **Files.** File commands only accept paths under `Logs\` or root-level text files. The
+  limit is 32 MB; unsafe paths and incomplete writes return an error.
+- **Stability.** Memory reads are guarded, but an invalid pointer can still crash the
+  client. Test addons in a safe location first. There is no warranty.
+- **License.** Non-commercial use only; see `LICENSE`.
+- **Disclaimer.** This project is not affiliated with, endorsed by or sponsored by the game
+  publisher or any server operator. All trademarks belong to their respective owners.
