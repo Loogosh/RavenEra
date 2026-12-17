@@ -19,6 +19,8 @@ This release ships binaries and documentation only: no addons and no source code
 - Protected UI helpers: `CreateMacro`, `EditMacro`, `SetAttribute`.
 - Production-only command set. Developer diagnostics live in a separate dev build and
   are not part of the release.
+- `InteractIn` requires Ctrl+Shift+F6 to be bound to `INTERACTTARGET` in the client:
+  `SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET")`.
 
 ## Breaking changes since 1.2
 

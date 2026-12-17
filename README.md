@@ -8,22 +8,23 @@ exact positions, distances, line of sight, target and focus control, raid marks,
 creature names and types, loot handling, AoE-zone data, overlay zones and a small set of
 protected UI operations.
 
-The loader exposes three entry points that live in the DLLs:
+The main addon-facing gate functions live in the DLLs:
 
 ```lua
 RavenEraGate("Command", "argument")    -- units, world, loot, overlay and protected UI
 HearthDBGate("Command", "argument")    -- SQLite commands in the separate HearthDB DLL
 ```
 
-`RavenEraProxy` is also registered, but it is not a command dispatcher. It takes
-positional arguments; its documented use in 1.3 is the optional native binding helper
-`RavenEraProxy(key, action, "bind")`. The current `InteractIn` flow binds Ctrl+Shift+F6:
-`RavenEraProxy("CTRL-SHIFT-F6", "INTERACTTARGET", "bind")`. `RavenEraProxy` is not part of
-the 64-command `RavenEraGate` API.
+The loader takes over script-table entries that no addon uses and renames them to these
+names; the name strings live in the loader's own memory. No addon is required to call
+them.
 
-The loader takes over three script-table entries that no addon uses and renames them to
-these names; the name strings live in the loader's own memory. No addon is required to
-call them.
+For `RavenEraGate("InteractIn", ...)` to work, bind Ctrl+Shift+F6 to `INTERACTTARGET` in
+the client first:
+
+```lua
+SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET")
+```
 
 See **[API.md](API.md)** for the complete command reference. It lists the **64 production
 `RavenEraGate` commands** and has an **In-game use** column for every command.
@@ -103,7 +104,7 @@ Anyone claiming otherwise is wrong. What this project does and does not do:
 | Loads at startup under a system library name | Yes, `version.dll` is a proxy. |
 | Reads client memory | Yes. Every data command is a read of client structures. |
 | Writes client memory | **Yes, briefly and narrowly.** The loader rewrites three script-table function pointers at startup; the gate writes the target/focus descriptors and temporarily changes the client's protected-action flag around target and loot operations. No saved game data is written. |
-| Sends synthetic input | One key press only: `InteractIn` sends Ctrl+Shift+F6, and only when the current target is a dead corpse within ~5 yards. There is no generic key press, no key hold and no movement control. AutoLootedRaven binds Ctrl+Shift+F6 to `INTERACTTARGET` (normally with `SetBinding`, with `RavenEraProxy("CTRL-SHIFT-F6", "INTERACTTARGET", "bind")` as fallback). |
+| Sends synthetic input | One key press only: `InteractIn` sends Ctrl+Shift+F6, and only when the current target is a dead corpse within ~5 yards. There is no generic key press, no key hold and no movement control. For it to work, bind Ctrl+Shift+F6 to `INTERACTTARGET`: `SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET")`. |
 | Automates gameplay by itself | **No.** There is no combat logic and no autonomous decision loop; commands run when an addon calls them. Background workers only serve explicitly requested work: async AoE data, the delayed InteractIn press, or the overlay renderer. |
 
 Practical precautions, in order of importance:

@@ -20,12 +20,14 @@ The gate is available directly; no addon is required to call it. Most commands t
 command name and one payload string. `CreateMacro`, `EditMacro` and `SetAttribute` are the
 documented exceptions: they read the extra arguments directly.
 
-`RavenEraProxy` is also registered, but it is **not** a command dispatcher: it takes
-positional arguments, not a command name and payload. Its documented use in 1.3 is the
-optional native binding helper `RavenEraProxy(key, action, "bind")`. The current
-`InteractIn` flow binds Ctrl+Shift+F6, for example
-`RavenEraProxy("CTRL-SHIFT-F6", "INTERACTTARGET", "bind")`. It is not one of the 64
-`RavenEraGate` commands.
+For `InteractIn` to work, Ctrl+Shift+F6 must first be bound to `INTERACTTARGET` in the
+client:
+
+```lua
+SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET")
+```
+
+`InteractIn` sends that key; it does not call the interaction function directly.
 
 ## The payload
 
@@ -165,7 +167,7 @@ Hostility rule: hostile means reaction <= 3; neutral units are not hostile. The 
 
 | Command | Input | Returns | Description | In-game use |
 |---|---|---|---|---|
-| `InteractIn` | delay in ms, 0..5000 (empty = 0) | true or false | Presses Ctrl+Shift+F6 on the selected dead target within about 5 yards, optionally after a delay. It does not check whether the corpse has loot. | AutoLootedRaven's loot opening: one delayed key press, foreground-checked and re-validated when it fires. |
+| `InteractIn` | delay in ms, 0..5000 (empty = 0) | true or false | Presses Ctrl+Shift+F6 on the selected dead target within about 5 yards, optionally after a delay. Bind Ctrl+Shift+F6 to INTERACTTARGET first with SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET"). It does not check whether the corpse has loot. | AutoLootedRaven's loot opening: one delayed key press, foreground-checked and re-validated when it fires. |
 | `Loot` | slot number starting at 1 (empty = 1) | 1 taken, 0 engine refused, -1 exception | Takes one item from an already-open loot window. | Auto-loot loops over slots to put loot into the bags without manual clicks. |
 
 ## 7. Files
