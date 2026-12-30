@@ -1,6 +1,6 @@
 # RavenEra
 
-**Version 1.4 — 2026-12-24**
+**Version 1.5 — 2026-12-30**
 
 A low-level compatibility layer that extends the client's scripting API. It gives addon
 authors access to unit data and actions that the stock scripting API does not expose:
@@ -26,8 +26,20 @@ the client first:
 SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET")
 ```
 
-See **[API.md](API.md)** for the complete command reference. It lists the **65 production
+See **[API.md](API.md)** for the complete command reference. It lists the **66 production
 `RavenEraGate` commands** and has an **In-game use** column for every command.
+
+## Changes in 1.5
+
+- New production command `FishingPullN`: `key|<key>` assigns the single physical key the
+  DLL watches for a manual fishing pull, and `key|0` (aliases `off`/`none`) disables the
+  watcher and clears the pending press. The command does not cast and does not synthesize
+  input.
+- `FishingBiteN` still reports the bobber bite pulse, and the same per-frame call now also
+  delivers the manual pull. Call `FishingPullN` first, then `FishingBiteN` every frame on
+  the main Lua thread; call `FishingPullN` with `key|0` when the channel stops. See
+  **Fishing: required call order** in [API.md](API.md).
+- The production command count is 66.
 
 ## Changes in 1.4
 
@@ -114,7 +126,7 @@ Anyone claiming otherwise is wrong. What this project does and does not do:
 | Reads client memory                          | Yes. Every data command is a read of client structures.                                                                                                                                                                                                                                               |
 | Writes client memory                         | **Yes, briefly and narrowly.** The loader rewrites three script-table function pointers at startup; the gate writes the target/focus descriptors and temporarily changes the client's protected-action flag around target and loot operations. No saved game data is written.                         |
 | Sends synthetic input                        | One key press only: `InteractIn` sends Ctrl+Shift+F6, and only when the current target is a dead corpse within ~5 yards. There is no generic key press, no key hold and no movement control. For it to work, bind Ctrl+Shift+F6 to `INTERACTTARGET`: `SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET")`. |
-| Automates gameplay by itself                 | **No.** There is no combat logic and no autonomous decision loop; commands run when an addon calls them. Background workers only serve explicitly requested work: async AoE data, the delayed InteractIn press, or the overlay renderer.                                                              |
+| Automates gameplay by itself                 | **No.** There is no combat logic and no autonomous decision loop; commands run when an addon calls them. Background workers only serve explicitly requested work: async AoE data, the delayed InteractIn press, the overlay renderer, or the fishing-key watcher. The fishing watcher polls the keyboard only while `FishingPullN` has a key assigned; `key|0` stops the polling. |
 
 Practical precautions, in order of importance:
 

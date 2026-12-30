@@ -1,10 +1,10 @@
 # RavenEra DLL API
 
-**Version 1.4 — 2026-12-24**
+**Version 1.5 — 2026-12-30**
 
 Complete command reference for the production `RavenEraGate` API in `RavenEra.dll`.
 
-This document lists the **65 production commands** only. The developer diagnostics used
+This document lists the **66 production commands** only. The developer diagnostics used
 during reverse engineering are compiled into a separate dev build and are not part of a
 release. The **In-game use** column explains what the command is for and what an addon can
 give a player in the game.
@@ -12,7 +12,7 @@ give a player in the game.
 ## How you call it
 
 ```lua
-RavenEraGate("Command", "argument")    -- the 65-command API described in this document
+RavenEraGate("Command", "argument")    -- the 66-command API described in this document
 HearthDBGate("Command", "argument")    -- SQLite gate in the separate HearthDB DLL
 ```
 
@@ -28,6 +28,59 @@ SetBinding("CTRL-SHIFT-F6", "INTERACTTARGET")
 ```
 
 `InteractIn` sends that key; it does not call the interaction function directly.
+
+## Fishing: required call order
+
+For fishing, call `FishingPullN` first to assign the key, then call `FishingBiteN`. The
+documented order is:
+
+```lua
+-- When the Fishing channel starts (once per cast):
+RavenEraGate("FishingPullN", "key|Y")    -- assign the physical key; replace Y with your key
+RavenEraGate("FishingBiteN", "scan")     -- optional: refresh the bobber snapshot
+
+-- Every frame on the main Lua thread while fishing:
+local bite = RavenEraGate("FishingBiteN") -- returns the bite state and delivers the pull
+
+-- When the channel stops or fishing is over:
+RavenEraGate("FishingPullN", "key|0")    -- disable the key watcher
+```
+
+`FishingPullN` only tells the DLL which single physical key to watch. It does **not**
+cast Fishing, does not press the key and does not pull the bobber by itself. The addon or
+WeakAura casts Fishing and calls the gate. Use one key such as `Y`, `SPACE` or `F7`;
+key combinations and mouse buttons are not supported.
+
+`FishingBiteN` must be called **every frame on the main Lua thread**. It returns the bite
+state (`0` or `1`) and also delivers a physical key press latched by the watcher assigned
+with `FishingPullN`. Without this per-frame call, the assigned key is never processed,
+even if the addon does not use the bite alert. `FishingPullN` must therefore be set
+before the per-frame `FishingBiteN` polling starts.
+
+A latched press is handled only while the player channels Fishing, the game window is in
+the foreground, the chat edit box is not visible, an active bobber owned by the player
+is found and the cursor is not already over that bobber. The first 300 ms after the
+Fishing channel starts are ignored, so the cast key press cannot immediately pull the
+bobber. While the key is held, only the press edge is handled; holding the key does not
+repeat the action. The DLL does not synthesize keyboard input for fishing.
+
+The chat check calls the optional `RavenFishingPull_ChatVisible()` function provided by
+the separate `RavenFishingPull` helper addon. If that helper is not loaded, the chat
+check is skipped and the other conditions still apply.
+
+### `key|0` — disable the watcher
+
+`key|0` is a special value, not an empty payload:
+
+- `RavenEraGate("FishingPullN", "key|0")` clears the assigned key and the pending press.
+  The watcher thread then stops polling the keyboard (it sleeps until a key is assigned
+  again) and no physical presses are handled.
+- `key|off` and `key|none` are accepted as aliases of `key|0`.
+- `key|` with an empty value is invalid and returns `bad_key`. It does **not** mean
+  "no key" and does not disable the watcher.
+
+Call `key|0` when the Fishing channel stops. Assign the key again with `key|<key>` before
+the next per-frame `FishingBiteN` call.
 
 ## The payload
 
@@ -88,7 +141,8 @@ local name = RavenEraGate("UnitNameN", full)       -- works with full GUID or to
 | `Ping`           | —                                | true                                                               | Sanity check that RavenEra.dll is loaded and the gate answers.                                                                                                                                                            | Health check before enabling any addon feature; if it is not true, hide the feature instead of producing Lua errors.                                                        |
 | `GetVersion`     | —                                | 0, 1                                                               | Gate protocol version. This is not the game build.                                                                                                                                                                        | Check that the expected gate is present during addon startup; do not use it as a game-version test.                                                                         |
 | `GetLocalPlayer` | —                                | Hex address string (zero string while the player is not available) | Raw pointer to the local-player object. Not a GUID and not a unit token.                                                                                                                                                  | Readiness check before player-dependent scans; helps avoid reading data during loading, death or a zone change.                                                             |
-| `FishingBiteN`   | —, `scan` or `diag`              | 1 or 0                                                             | While the player channels Fishing (7620/7731/7732/18248), polls a background snapshot of all fishing-bobber objects (vtable g_wow+0x27CA3F0) and returns 1 for about 0.35 s when any +0x14C state changes 0x40000→0x40001. `scan` requests a fresh snapshot; `diag` returns the poll result plus count/valid/pulse. No owner filter is applied. | Drive a bite alert from addon OnUpdate: poll every frame and react on the 0→1 edge. |
+| `FishingBiteN`   | —, `scan` or `diag`              | 1 or 0                                                             | While the player channels Fishing (7620/7731/7732/18248), polls a background snapshot of all fishing-bobber objects (vtable g_wow+0x27CA3F0) and returns 1 for about 0.35 s when any +0x14C state changes 0x40000→0x40001. The same call also delivers the manual pull latched by the key assigned with `FishingPullN`. `scan` requests a fresh snapshot; `diag` returns the poll result plus count/valid/pulse. The bite pulse has no owner filter. | Drive a bite alert from addon OnUpdate: poll every frame and react on the 0→1 edge. Polling every frame is also required to process the key assigned with `FishingPullN`. |
+| `FishingPullN`   | `key\|<key>` or `key\|0` (`key\|off`, `key\|none`) | `manual_key vk=0x...`; or `bad_key ...`                                                        | Assigns the single physical key watched for a manual fishing pull, or disables the watcher with `key\|0`. It does not cast or pull by itself: the assigned press is delivered by the per-frame `FishingBiteN` call. Call `FishingPullN` first, then `FishingBiteN` every frame; see **Fishing: required call order**. | Let an addon or WeakAura use one physical key to cast and then pull the bobber without moving the cursor onto it. The addon controls the cast and calls `FishingPullN` before `FishingBiteN`. |
 | `UnitGuidN`      | unit token                       | true, hexLow, hexHigh; or false                                    | Resolves a unit token to both halves of its GUID.                                                                                                                                                                         | Store or compare exact unit identity; distinguish a pet from a creature that has the same short GUID low. Feed the high half to collision-aware commands.                   |
 | `ResolveToken`   | unit token; empty means target   | "r=… lo=… hi=…"                                                    | Diagnostic string with the low/high GUID halves resolved from a unit token.                                                                                                                                               | Developer debugging of token-to-GUID mapping; ordinary addons normally do not need this.                                                                                    |
 | `TokenForGuid`   | low or unit token                | unit token string or nil                                           | Finds a standard unit token (player, target, nameplateN, …) for that GUID.                                                                                                                                                | Calls stock Unit API functions (UnitName, UnitAura, UnitHealth) when you only have a GUID; first match wins, so it is not collision-safe.                                   |
@@ -201,6 +255,10 @@ Zones are drawn in Present, on top of the UI. The earlier under-UI injection pat
 
 - **One client build only.** Offsets are tied to the supported 1.14 client build. Any other
   build or patch will fail; a new client requires a new DLL.
+- **Fishing key watcher.** `FishingPullN` does not synthesize input. It watches a real
+  physical key, and only while that key is assigned; `key|0` disables the polling. The
+  press is delivered by the per-frame `FishingBiteN` call described under **Fishing:
+  required call order**.
 - **Protected input.** `InteractIn` is the only synthetic input path. It only sends the
   interact key to a selected dead target within about five yards, after checking that the
   game is the foreground window. It does not check whether the corpse has loot. There is
